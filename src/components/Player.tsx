@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildTimeline, dims, renderFrame, toSRT, totalDuration } from '../lib/engine';
-import { exportVideo, pickMime } from '../lib/exporter';
-import { audioCtx, download, useSceneAssets } from '../lib/media';
-import type { Project } from '../lib/types';
+import { exportVideo, pickMime, scheduleAudio } from '../lib/exporter';
+import { audioCtx, download, useAudioBuffer, useSceneAssets } from '../lib/media';
+import { DEFAULT_LOOK, type Project } from '../lib/types';
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const slug = (s: string) =>
@@ -10,6 +10,8 @@ const slug = (s: string) =>
 
 export function Player({ project, onExported }: { project: Project; onExported?: () => void }) {
   const assets = useSceneAssets(project.scenes);
+  const look = { ...DEFAULT_LOOK, ...project.look };
+  const music = useAudioBuffer(look.musicId);
   const tl = useMemo(() => buildTimeline(project.scenes, assets.audio), [project.scenes, assets]);
   const total = totalDuration(tl);
   const { W, H } = dims(project.aspect);
@@ -20,12 +22,12 @@ export function Player({ project, onExported }: { project: Project; onExported?:
   const [exporting, setExporting] = useState<number | null>(null);
   const [result, setResult] = useState<{ url: string; name: string; size: number } | null>(null);
   const [err, setErr] = useState('');
-  const play = useRef<{ start: number; sources: AudioBufferSourceNode[]; raf: number } | null>(null);
+  const play = useRef<{ start: number; sources: AudioScheduledSourceNode[]; raf: number } | null>(null);
   const cancel = useRef({ cancelled: false });
 
   const draw = (t: number) => {
     const ctx = canvas.current?.getContext('2d');
-    if (ctx) renderFrame(ctx, W, H, tl, t, assets, { captions });
+    if (ctx) renderFrame(ctx, W, H, tl, t, assets, { captions, look });
   };
 
   useEffect(() => {
@@ -40,7 +42,7 @@ export function Player({ project, onExported }: { project: Project; onExported?:
     setPlaying(false);
   };
   useEffect(() => stop, []);
-  useEffect(() => { stop(); setTime((t) => Math.min(t, total)); }, [tl]); // eslint-disable-line
+  useEffect(() => { stop(); setTime((t) => Math.min(t, total)); }, [tl, music, look.musicVolume]); // eslint-disable-line
 
   const start = async (from: number) => {
     stop();
@@ -48,17 +50,7 @@ export function Player({ project, onExported }: { project: Project; onExported?:
     const ac = audioCtx();
     await ac.resume();
     const t0 = ac.currentTime - from;
-    const sources: AudioBufferSourceNode[] = [];
-    for (const it of tl) {
-      const buf = it.scene.audioId ? assets.audio.get(it.scene.audioId) : undefined;
-      if (!buf || it.start + buf.duration <= from) continue;
-      const src = ac.createBufferSource();
-      src.buffer = buf;
-      src.connect(ac.destination);
-      const offset = Math.max(0, from - it.start);
-      src.start(t0 + it.start + offset, offset);
-      sources.push(src);
-    }
+    const sources = scheduleAudio(ac, ac.destination, tl, assets, music, look.musicVolume, from, t0);
     const state = { start: t0, sources, raf: 0 };
     play.current = state;
     setPlaying(true);
@@ -80,7 +72,7 @@ export function Player({ project, onExported }: { project: Project; onExported?:
     setExporting(0);
     try {
       const { blob, ext } = await exportVideo(canvas.current!, tl, assets, {
-        captions, onProgress: (p) => setExporting(p), signal: cancel.current,
+        captions, look, music, onProgress: (p) => setExporting(p), signal: cancel.current,
       });
       if (!cancel.current.cancelled) {
         setResult({ url: URL.createObjectURL(blob), name: `${slug(project.title)}.${ext}`, size: blob.size });

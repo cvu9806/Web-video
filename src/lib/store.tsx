@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { kvGet, kvSet } from './db';
-import { DEFAULT_SETTINGS, type Channel, type Project, type Settings } from './types';
+import { DEFAULT_SETTINGS, type Channel, type Project, type Settings, type StyleProfile } from './types';
 
 interface Data {
   channels: Channel[];
   projects: Project[];
+  styles: StyleProfile[];
 }
 
 interface Store extends Data {
@@ -17,13 +18,15 @@ interface Store extends Data {
   updateProject: (id: string, patch: Partial<Project> | ((p: Project) => Partial<Project>)) => void;
   deleteProject: (id: string) => void;
   importData: (d: Data) => void;
+  saveStyle: (st: StyleProfile) => void;
+  deleteStyle: (id: string) => void;
 }
 
 const Ctx = createContext<Store | null>(null);
 const SETTINGS_KEY = 'wvs-settings';
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [data, setData] = useState<Data>({ channels: [], projects: [] });
+  const [data, setData] = useState<Data>({ channels: [], projects: [], styles: [] });
   const [loaded, setLoaded] = useState(false);
   const [settings, setSettingsState] = useState<Settings>(() => {
     try {
@@ -35,7 +38,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     kvGet<Data>('data').then((d) => {
-      if (d) setData({ channels: d.channels || [], projects: d.projects || [] });
+      if (d) setData({ channels: d.channels || [], projects: d.projects || [], styles: d.styles || [] });
       setLoaded(true);
     });
   }, []);
@@ -67,7 +70,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           channels: d.channels.some((x) => x.id === c.id) ? d.channels.map((x) => (x.id === c.id ? c : x)) : [...d.channels, c],
         })),
       deleteChannel: (id) =>
-        setData((d) => ({ channels: d.channels.filter((c) => c.id !== id), projects: d.projects.filter((p) => p.channelId !== id) })),
+        setData((d) => ({ ...d, channels: d.channels.filter((c) => c.id !== id), projects: d.projects.filter((p) => p.channelId !== id) })),
       addProject: (p) => setData((d) => ({ ...d, projects: [p, ...d.projects] })),
       updateProject: (id, patch) =>
         setData((d) => ({
@@ -77,7 +80,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ),
         })),
       deleteProject: (id) => setData((d) => ({ ...d, projects: d.projects.filter((p) => p.id !== id) })),
-      importData: (d) => setData({ channels: d.channels || [], projects: d.projects || [] }),
+      importData: (d) => setData({ channels: d.channels || [], projects: d.projects || [], styles: d.styles || [] }),
+      saveStyle: (st) =>
+        setData((d) => ({
+          ...d,
+          styles: d.styles.some((x) => x.id === st.id) ? d.styles.map((x) => (x.id === st.id ? st : x)) : [st, ...d.styles],
+        })),
+      deleteStyle: (id) =>
+        setData((d) => ({
+          ...d,
+          styles: d.styles.filter((x) => x.id !== id),
+          channels: d.channels.map((c) => (c.styleId === id ? { ...c, styleId: undefined } : c)),
+          projects: d.projects.map((p) => (p.styleId === id ? { ...p, styleId: undefined } : p)),
+        })),
     }),
     [data, loaded, settings, setSettings],
   );

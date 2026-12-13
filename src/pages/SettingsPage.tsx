@@ -4,7 +4,7 @@ import { kvGet } from '../lib/db';
 import { listModels, type ModelInfo } from '../lib/gemini';
 import { download } from '../lib/media';
 import { useStore } from '../lib/store';
-import { VOICES } from '../lib/types';
+import { VOICES, VOICE_DESC } from '../lib/types';
 
 export function SettingsPage() {
   const { settings: s, setSettings, importData } = useStore();
@@ -59,7 +59,7 @@ export function SettingsPage() {
           <Field label="Model tạo ảnh nền / thumbnail"><ModelPick k="imageModel" list={imgModels} /></Field>
           <Field label="Giọng đọc">
             <select value={s.voice} onChange={(e) => setSettings({ voice: e.target.value })}>
-              {VOICES.map((v) => <option key={v}>{v}</option>)}
+              {VOICES.map((v) => <option key={v} value={v}>{v} — {VOICE_DESC[v]}</option>)}
             </select>
           </Field>
         </div>
@@ -74,7 +74,7 @@ export function SettingsPage() {
 
       <div className="card">
         <h3>💾 Dữ liệu</h3>
-        <p className="muted">Kênh và video lưu trong trình duyệt này (IndexedDB). Sao lưu để chuyển máy. File sao lưu không gồm ảnh và giọng đọc đã tạo.</p>
+        <p className="muted">Kênh và video lưu trong trình duyệt này (IndexedDB). Sao lưu để chuyển máy. File sao lưu gồm kênh, video và phong cách; không gồm ảnh, giọng đọc, nhạc đã tạo.</p>
         <div className="row gap">
           <button onClick={async () => download(new Blob([JSON.stringify(await kvGet('data'), null, 2)], { type: 'application/json' }), 'video-studio-backup.json')}>⬇️ Sao lưu JSON</button>
           <button className="ghost" onClick={() => file.current?.click()}>⬆️ Khôi phục</button>

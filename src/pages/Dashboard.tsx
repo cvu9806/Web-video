@@ -7,7 +7,7 @@ import { ChannelForm, go } from './Channels';
 const COLS: Status[] = ['idea', 'research', 'script', 'storyboard', 'video', 'published'];
 
 export function Dashboard() {
-  const { channels, projects, saveChannel, addProject, settings } = useStore();
+  const { channels, projects, styles, saveChannel, addProject, saveStyle, settings } = useStore();
   const [form, setForm] = useState(false);
   const chName = (id: string) => channels.find((c) => c.id === id)?.name || '';
   const today = new Date().toISOString().slice(0, 10);
@@ -17,7 +17,8 @@ export function Dashboard() {
     .slice(0, 8);
 
   const loadDemo = () => {
-    const { channel, project } = demoData();
+    const { channel, project, style } = demoData();
+    saveStyle(style);
     saveChannel(channel);
     addProject(project);
     go('/project/' + project.id);
@@ -44,6 +45,7 @@ export function Dashboard() {
         <div className="stat"><b>{projects.length}</b><span>Video</span></div>
         <div className="stat"><b>{projects.filter((p) => p.status !== 'published').length}</b><span>Đang làm</span></div>
         <div className="stat"><b>{projects.filter((p) => p.status === 'published').length}</b><span>Đã đăng</span></div>
+        <div className="stat click" onClick={() => go('/styles')}><b>{styles.length}</b><span>Phong cách mẫu</span></div>
       </div>
 
       <h2>Quy trình sản xuất</h2>

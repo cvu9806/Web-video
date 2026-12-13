@@ -4,6 +4,7 @@ import { ChannelPage, ChannelsPage } from './pages/Channels';
 import { Dashboard } from './pages/Dashboard';
 import { ProjectPage } from './pages/ProjectPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { StyleDetail, StylesPage } from './pages/StylesPage';
 
 function useRoute() {
   const [hash, setHash] = useState(location.hash || '#/');
@@ -32,6 +33,7 @@ export function App() {
           {channels.map((c) => (
             <a key={c.id} href={`#/channel/${c.id}`} className={`sub ${id === c.id ? 'active' : ''}`}>{c.name}</a>
           ))}
+          {nav('#/styles', '🔬 Phong cách mẫu', page === 'styles' || page === 'style')}
           {nav('#/settings', '⚙️ Cài đặt', page === 'settings')}
         </nav>
         <div className="side-foot">
@@ -48,6 +50,10 @@ export function App() {
           <ChannelPage id={id} />
         ) : page === 'project' ? (
           <ProjectPage key={id} id={id} />
+        ) : page === 'styles' ? (
+          <StylesPage />
+        ) : page === 'style' ? (
+          <StyleDetail key={id} id={id} />
         ) : page === 'settings' ? (
           <SettingsPage />
         ) : (

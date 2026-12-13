@@ -1,5 +1,5 @@
 // Bộ dựng hoạt hình 2D vẽ bằng canvas: bối cảnh, nhân vật, đạo cụ emoji, chữ, phụ đề, chuyển cảnh, máy quay.
-import type { Aspect, Scene, SceneCharacter, SceneProp } from './types';
+import { DEFAULT_LOOK, type Aspect, type Look, type Scene, type SceneCharacter, type SceneProp } from './types';
 
 export interface Assets {
   images: Map<string, HTMLImageElement>;
@@ -514,7 +514,7 @@ function drawProp(ctx: CanvasRenderingContext2D, L: Layout, p: SceneProp, i: num
   ctx.restore();
 }
 
-function drawOverlay(ctx: CanvasRenderingContext2D, L: Layout, scene: Scene, lt: number, bubbleAt?: { x: number; y: number }) {
+function drawOverlay(ctx: CanvasRenderingContext2D, L: Layout, scene: Scene, lt: number, bubbleAt: { x: number; y: number } | undefined, look: Look) {
   const text = scene.overlayText.trim();
   if (!text || scene.overlayStyle === 'none') return;
   const p = clamp((lt - 0.1) / 0.45);
@@ -534,7 +534,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D, L: Layout, scene: Scene, lt:
     lines.forEach((ln, i) => {
       const y = (i - (lines.length - 1) / 2) * fs * 1.1;
       ctx.lineWidth = fs * 0.22; ctx.strokeStyle = OUTLINE; ctx.strokeText(ln, 0, y);
-      ctx.fillStyle = i % 2 ? '#ffffff' : '#ffd84d'; ctx.fillText(ln, 0, y);
+      ctx.fillStyle = i % 2 ? '#ffffff' : look.titleColor; ctx.fillText(ln, 0, y);
     });
   } else if (scene.overlayStyle === 'label') {
     const fs = L.W * (L.portrait ? 0.045 : 0.03);
@@ -570,6 +570,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D, L: Layout, scene: Scene, lt:
 /** Vẽ một cảnh tại thời điểm cục bộ lt (giây). */
 export function drawScene(
   ctx: CanvasRenderingContext2D, W: number, H: number, scene: Scene, lt: number, speech: number, assets: Assets, index: number,
+  look: Look = DEFAULT_LOOK,
 ) {
   const L = layout(W, H);
   const seed = hashStr(scene.id) + index;
@@ -610,7 +611,7 @@ export function drawScene(
     if (talking || (!bubbleAt && i === 0)) bubbleAt = { x: r.headX, y: r.headTop };
   });
   ctx.restore();
-  drawOverlay(ctx, L, scene, lt, bubbleAt);
+  drawOverlay(ctx, L, scene, lt, bubbleAt, look);
 }
 
 function captionChunks(text: string, portrait: boolean) {
@@ -621,33 +622,66 @@ function captionChunks(text: string, portrait: boolean) {
   return chunks;
 }
 
-function drawCaption(ctx: CanvasRenderingContext2D, W: number, H: number, item: TimelineItem, lt: number) {
+function drawCaption(ctx: CanvasRenderingContext2D, W: number, H: number, item: TimelineItem, lt: number, look: Look) {
   const text = (item.scene.caption || item.scene.narration).trim();
   if (!text || lt > item.speech + 0.2) return;
   const portrait = H > W;
-  const chunks = captionChunks(text, portrait);
-  const total = chunks.reduce((a, c) => a + c.length, 0);
-  const target = clamp(lt / item.speech) * total;
-  let acc = 0, idx = 0;
-  for (; idx < chunks.length - 1; idx++) {
-    acc += chunks[idx].length;
+  const style = look.captionStyle;
+  const pop = style === 'pop';
+  const words = text.split(/\s+/).filter(Boolean);
+  const n = pop ? (portrait ? 3 : 4) : portrait ? 5 : 9;
+  // vị trí từ hiện tại theo tỉ lệ ký tự
+  const totalChars = words.reduce((a, w) => a + w.length + 1, 0);
+  const target = clamp(lt / item.speech) * totalChars;
+  let acc = 0, wi = 0;
+  for (; wi < words.length - 1; wi++) {
+    acc += words[wi].length + 1;
     if (acc > target) break;
   }
-  const fs = W * (portrait ? 0.056 : 0.032);
+  const c0 = Math.floor(wi / n) * n;
+  const chunk = words.slice(c0, c0 + n);
+  const active = wi - c0;
+  const fs = W * (portrait ? 0.056 : 0.032) * look.captionScale * (pop ? 1.45 : 1);
   ctx.save();
-  ctx.font = `800 ${fs}px ${FONT}`;
-  ctx.textAlign = 'center';
+  ctx.font = `${pop ? 900 : 800} ${fs}px ${FONT}`;
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  const lines = wrap(ctx, chunks[idx], W * 0.84);
+  ctx.lineJoin = 'round';
+  const lines = wrap(ctx, (pop ? chunk.join(' ').toUpperCase() : chunk.join(' ')), W * 0.84).map((l) => l.split(' '));
   const lh = fs * 1.3;
-  const y0 = portrait ? H * 0.86 : H * 0.9 - (lines.length - 1) * lh;
-  const bw = Math.max(...lines.map((l) => ctx.measureText(l).width)) + fs * 1.2;
-  ctx.fillStyle = 'rgba(15,18,30,0.72)';
-  rrect(ctx, W / 2 - bw / 2, y0 - lh / 2 - fs * 0.25, bw, lines.length * lh + fs * 0.5, fs * 0.4);
-  ctx.fill();
-  lines.forEach((ln, i) => {
-    ctx.fillStyle = '#fff';
-    ctx.fillText(ln, W / 2, y0 + i * lh);
+  const y0 = (portrait ? H * 0.86 : H * 0.9) - (portrait ? 0 : (lines.length - 1) * lh);
+  const space = ctx.measureText(' ').width * (pop ? 1.8 : 1);
+  const widths = lines.map((ws) => ws.reduce((a, w) => a + ctx.measureText(w).width, 0) + space * (ws.length - 1));
+  if (style === 'box') {
+    const bw = Math.max(...widths) + fs * 1.2;
+    ctx.fillStyle = 'rgba(15,18,30,0.72)';
+    rrect(ctx, W / 2 - bw / 2, y0 - lh / 2 - fs * 0.25, bw, lines.length * lh + fs * 0.5, fs * 0.4);
+    ctx.fill();
+  }
+  let k = 0;
+  const popIn = pop ? easeBack(clamp((lt - (c0 / Math.max(1, words.length)) * item.speech) / 0.18)) : 1;
+  lines.forEach((ws, li) => {
+    let x = W / 2 - widths[li] / 2;
+    const y = y0 + li * lh;
+    ws.forEach((w) => {
+      const ww = ctx.measureText(w).width;
+      const isActive = k === active && style !== 'box';
+      const color = (style === 'highlight' || pop) && isActive ? look.highlightColor : look.captionColor;
+      ctx.save();
+      const sc = (isActive && pop ? 1.12 : 1) * popIn;
+      ctx.translate(x + ww / 2, y);
+      ctx.scale(sc, sc);
+      if (style !== 'box') {
+        ctx.lineWidth = fs * (pop ? 0.26 : 0.2);
+        ctx.strokeStyle = '#11131c';
+        ctx.strokeText(w, -ww / 2, 0);
+      }
+      ctx.fillStyle = color;
+      ctx.fillText(w, -ww / 2, 0);
+      ctx.restore();
+      x += ww + space;
+      k++;
+    });
   });
   ctx.restore();
 }
@@ -662,8 +696,9 @@ function buffer(name: string, W: number, H: number) {
 
 /** Vẽ khung hình tại thời điểm t của toàn video. */
 export function renderFrame(
-  ctx: CanvasRenderingContext2D, W: number, H: number, tl: TimelineItem[], t: number, assets: Assets, opts: { captions: boolean },
+  ctx: CanvasRenderingContext2D, W: number, H: number, tl: TimelineItem[], t: number, assets: Assets, opts: { captions: boolean; look?: Look },
 ) {
+  const look = opts.look || DEFAULT_LOOK;
   ctx.clearRect(0, 0, W, H);
   if (!tl.length) {
     ctx.fillStyle = '#1b1f2e'; ctx.fillRect(0, 0, W, H);
@@ -683,8 +718,8 @@ export function renderFrame(
     const a = buffer('a', W, H), b = buffer('b', W, H);
     const actx = a.getContext('2d')!, bctx = b.getContext('2d')!;
     actx.clearRect(0, 0, W, H); bctx.clearRect(0, 0, W, H);
-    drawScene(actx, W, H, prev.scene, t - prev.start, prev.speech, assets, prev.index);
-    drawScene(bctx, W, H, cur.scene, lt, cur.speech, assets, cur.index);
+    drawScene(actx, W, H, prev.scene, t - prev.start, prev.speech, assets, prev.index, look);
+    drawScene(bctx, W, H, cur.scene, lt, cur.speech, assets, cur.index, look);
     const p = easeInOut(lt / TRANS);
     if (tr === 'slide') {
       ctx.drawImage(a, -W * p, 0, W, H);
@@ -702,9 +737,9 @@ export function renderFrame(
       ctx.globalAlpha = 1;
     }
   } else {
-    drawScene(ctx, W, H, cur.scene, lt, cur.speech, assets, cur.index);
+    drawScene(ctx, W, H, cur.scene, lt, cur.speech, assets, cur.index, look);
   }
-  if (opts.captions) drawCaption(ctx, W, H, cur, lt);
+  if (opts.captions) drawCaption(ctx, W, H, cur, lt, look);
 }
 
 export function toSRT(tl: TimelineItem[]) {

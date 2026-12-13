@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { buildTimeline, dims, drawScene, type Assets } from '../lib/engine';
-import type { Aspect, Scene } from '../lib/types';
+import { DEFAULT_LOOK, type Aspect, type Look, type Scene } from '../lib/types';
 
 export function Markdown({ text }: { text: string }) {
   const html = DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
@@ -74,7 +74,7 @@ export function CopyBtn({ text }: { text: string }) {
 }
 
 /** Ảnh xem trước tĩnh của một cảnh. */
-export function SceneThumb({ scene, index, aspect, assets }: { scene: Scene; index: number; aspect: Aspect; assets: Assets }) {
+export function SceneThumb({ scene, index, aspect, assets, look }: { scene: Scene; index: number; aspect: Aspect; assets: Assets; look?: Look }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const { W, H } = dims(aspect);
   const cw = aspect === '9:16' ? 180 : 320;
@@ -88,7 +88,7 @@ export function SceneThumb({ scene, index, aspect, assets }: { scene: Scene; ind
     c.height = ch * dpr;
     ctx.setTransform((cw * dpr) / W, 0, 0, (ch * dpr) / H, 0, 0);
     const it = buildTimeline([scene], assets.audio)[0];
-    drawScene(ctx, W, H, scene, Math.min(1.6, it.speech * 0.5), it.speech, assets, index);
-  }, [scene, assets, index, W, H, cw, ch]);
+    drawScene(ctx, W, H, scene, Math.min(1.6, it.speech * 0.5), it.speech, assets, index, { ...DEFAULT_LOOK, ...look });
+  }, [scene, assets, index, W, H, cw, ch, look]);
   return <canvas ref={ref} style={{ width: cw, height: ch }} className="thumb" />;
 }

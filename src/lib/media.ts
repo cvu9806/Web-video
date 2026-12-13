@@ -86,3 +86,16 @@ export function download(blob: Blob, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+
+export function useAudioBuffer(id?: string) {
+  const [buf, setBuf] = useState<AudioBuffer | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (!id) setBuf(null);
+    else loadAudio(id).then((b) => alive && setBuf(b));
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+  return buf;
+}

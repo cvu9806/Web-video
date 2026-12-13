@@ -2,16 +2,18 @@ import { useState } from 'react';
 import { Player } from '../components/Player';
 import { CopyBtn, Field, Markdown, SceneThumb, TaskStatus, useTask } from '../components/ui';
 import {
-  makeSceneImage, makeSceneVoice, makeThumbnail, refineScript, runMeta, runResearch, runScript, runStoryboard,
+  lookFromStyle, makeSceneImage, makeSceneVoice, makeThumbnail, refineScript, reviewScript, runMeta, runResearch, runScript, runStoryboard,
 } from '../lib/ai';
+import { mediaPut } from '../lib/db';
 import { useMediaUrl, useSceneAssets } from '../lib/media';
 import { useStore } from '../lib/store';
 import {
   ACTIONS, CAMERAS, EXPRESSIONS, OVERLAY_STYLES, POSITIONS, PROP_ANIMS, PROP_POSITIONS, SETTINGS, SETTING_LABEL,
-  STATUS_LABEL, TRANSITIONS, uid,
-  type Aspect, type Channel, type Project, type Scene, type SceneCharacter, type Status,
+  CAPTION_LABEL, CAPTION_STYLES, DEFAULT_LOOK, STATUS_LABEL, TRANSITIONS, VOICES, VOICE_DESC, uid,
+  type Aspect, type CaptionStyle, type Channel, type Look, type Project, type Scene, type SceneCharacter, type Status, type StyleProfile,
 } from '../lib/types';
 import { go } from './Channels';
+import { StyleSelect } from './StylesPage';
 
 const ORDER: Status[] = ['idea', 'research', 'script', 'storyboard', 'video', 'published'];
 const atLeast = (cur: Status, s: Status): Status => (ORDER.indexOf(cur) >= ORDER.indexOf(s) ? cur : s);
@@ -28,14 +30,16 @@ type Tab = (typeof TABS)[number][0];
 interface TabProps {
   p: Project;
   ch: Channel;
+  style?: StyleProfile;
   update: (patch: Partial<Project> | ((p: Project) => Partial<Project>)) => void;
   setTab: (t: Tab) => void;
 }
 
 export function ProjectPage({ id }: { id: string }) {
-  const { projects, channels, updateProject, deleteProject, settings } = useStore();
+  const { projects, channels, styles, updateProject, deleteProject, settings } = useStore();
   const p = projects.find((x) => x.id === id);
   const ch = p && channels.find((c) => c.id === p.channelId);
+  const style = p?.styleId ? styles.find((x) => x.id === p.styleId) : undefined;
   const [tab, setTab] = useState<Tab>(() => (p && p.scenes.length ? 'video' : 'research'));
   const auto = useTask();
   const [log, setLog] = useState<string[]>([]);
@@ -49,7 +53,7 @@ export function ProjectPage({ id }: { id: string }) {
       let cur = { ...p };
       if (!cur.research) {
         L('🔎 Nghiên cứu thị trường…');
-        const research = await runResearch(settings, ch, cur, '');
+        const research = await runResearch(settings, ch, cur, '', style);
         cur = { ...cur, research, status: atLeast(cur.status, 'research') };
         update({ research, status: cur.status });
       }
@@ -60,16 +64,16 @@ export function ProjectPage({ id }: { id: string }) {
         update({ topic: i.title, angle: i.angle, title: i.title });
       }
       L('✍️ Viết kịch bản…');
-      const script = await runScript(settings, ch, cur);
+      const script = await runScript(settings, ch, cur, style);
       cur = { ...cur, script, status: atLeast(cur.status, 'script') };
       update({ script, status: cur.status });
       L('🎞 Dựng storyboard…');
-      const scenes = await runStoryboard(settings, ch, cur);
+      const scenes = await runStoryboard(settings, ch, cur, style);
       update({ scenes, status: atLeast(cur.status, 'storyboard') });
       L('🔈 Tạo giọng đọc…');
       for (let i = 0; i < scenes.length; i++) {
         L(`   giọng cảnh ${i + 1}/${scenes.length}`);
-        const audioId = await makeSceneVoice(settings, scenes[i]);
+        const audioId = await makeSceneVoice(settings, scenes[i], cur.look);
         const sid = scenes[i].id;
         update((pp) => ({ scenes: pp.scenes.map((s) => (s.id === sid ? { ...s, audioId } : s)) }));
       }
@@ -104,6 +108,12 @@ export function ProjectPage({ id }: { id: string }) {
         <Field label="Độ dài mục tiêu (giây)">
           <input type="number" min={15} max={900} value={p.targetSeconds} onChange={(e) => update({ targetSeconds: Number(e.target.value) || 60 })} />
         </Field>
+        <Field label="Phong cách mẫu">
+          <StyleSelect value={p.styleId} onChange={(styleId) => {
+            const st = styles.find((x) => x.id === styleId);
+            update({ styleId, ...(st ? { look: lookFromStyle(st, p.look) } : {}) });
+          }} />
+        </Field>
         <Field label="Ngày đăng">
           <input type="date" value={p.publishDate} onChange={(e) => update({ publishDate: e.target.value })} />
         </Field>
@@ -119,20 +129,28 @@ export function ProjectPage({ id }: { id: string }) {
           <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}</button>
         ))}
       </div>
-      {tab === 'research' && <ResearchTab p={p} ch={ch} update={update} setTab={setTab} />}
-      {tab === 'script' && <ScriptTab p={p} ch={ch} update={update} setTab={setTab} />}
-      {tab === 'storyboard' && <StoryboardTab p={p} ch={ch} update={update} setTab={setTab} />}
-      {tab === 'video' && (
-        <div className="card">
-          <Player project={p} onExported={() => update((pp) => ({ status: atLeast(pp.status, 'video') }))} />
+      {style && (
+        <div className="notice info style-note">
+          🎨 Đang theo phong cách <a href={`#/style/${style.id}`}>{style.name}</a> — {style.avgSceneSec.toFixed(1)}s/cảnh, hook: {style.hook.technique}
         </div>
       )}
-      {tab === 'publish' && <PublishTab p={p} ch={ch} update={update} setTab={setTab} />}
+      {tab === 'research' && <ResearchTab p={p} ch={ch} style={style} update={update} setTab={setTab} />}
+      {tab === 'script' && <ScriptTab p={p} ch={ch} style={style} update={update} setTab={setTab} />}
+      {tab === 'storyboard' && <StoryboardTab p={p} ch={ch} style={style} update={update} setTab={setTab} />}
+      {tab === 'video' && (
+        <>
+          <LookEditor p={p} update={update} />
+          <div className="card">
+            <Player project={p} onExported={() => update((pp) => ({ status: atLeast(pp.status, 'video') }))} />
+          </div>
+        </>
+      )}
+      {tab === 'publish' && <PublishTab p={p} ch={ch} style={style} update={update} setTab={setTab} />}
     </div>
   );
 }
 
-function ResearchTab({ p, ch, update, setTab }: TabProps) {
+function ResearchTab({ p, ch, style, update, setTab }: TabProps) {
   const { settings } = useStore();
   const t = useTask();
   const [focus, setFocus] = useState(p.research?.focus || '');
@@ -144,7 +162,7 @@ function ResearchTab({ p, ch, update, setTab }: TabProps) {
       </Field>
       <div className="row gap">
         <button className="primary" disabled={!!t.busy} onClick={() => t.run('Gemini đang nghiên cứu thị trường (có thể mất 30–60 giây)…', async () => {
-          const research = await runResearch(settings, ch, p, focus);
+          const research = await runResearch(settings, ch, p, focus, style);
           update((pp) => ({ research, status: atLeast(pp.status, 'research') }));
         })}>🔎 {p.research ? 'Nghiên cứu lại' : 'Phân tích thị trường'}</button>
       </div>
@@ -187,10 +205,11 @@ function ResearchTab({ p, ch, update, setTab }: TabProps) {
   );
 }
 
-function ScriptTab({ p, ch, update, setTab }: TabProps) {
+function ScriptTab({ p, ch, style, update, setTab }: TabProps) {
   const { settings } = useStore();
   const t = useTask();
   const [ins, setIns] = useState('');
+  const [improved, setImproved] = useState('');
   return (
     <div className="card">
       {!p.research && <div className="notice warn">Chưa có nghiên cứu thị trường — nên làm bước 1 trước để kịch bản bám đúng xu hướng và khán giả.</div>}
@@ -202,7 +221,7 @@ function ScriptTab({ p, ch, update, setTab }: TabProps) {
         <textarea rows={2} value={p.scriptNotes} onChange={(e) => update({ scriptNotes: e.target.value })} placeholder="VD: có 2 nhân vật Minh và Lan đối thoại, giọng hài hước, kết bằng câu hỏi" />
       </Field>
       <button className="primary" disabled={!!t.busy || !(p.topic || p.title)} onClick={() => t.run('Gemini đang viết kịch bản…', async () => {
-        const script = await runScript(settings, ch, p);
+        const script = await runScript(settings, ch, p, style);
         update((pp) => ({ script, status: atLeast(pp.status, 'script') }));
       })}>✍️ {p.script ? 'Viết lại kịch bản' : 'Viết kịch bản'}</button>
       <TaskStatus {...t} />
@@ -214,9 +233,53 @@ function ScriptTab({ p, ch, update, setTab }: TabProps) {
           <div className="row gap">
             <input className="grow" value={ins} onChange={(e) => setIns(e.target.value)} placeholder="Yêu cầu chỉnh: VD 'hook gây sốc hơn', 'rút còn 30 giây', 'thêm thoại cho Lan'" />
             <button disabled={!!t.busy || !ins.trim()} onClick={() => t.run('Đang chỉnh kịch bản…', async () => {
-              update({ script: await refineScript(settings, ch, p, ins) });
+              update({ script: await refineScript(settings, ch, p, ins, style) });
               setIns('');
             })}>🔁 Chỉnh</button>
+          </div>
+          <div className="review">
+            <div className="row wrap gap">
+              <button disabled={!!t.busy} onClick={() => t.run('Đang chấm điểm kịch bản…', async () => {
+                const r = await reviewScript(settings, ch, p, style);
+                setImproved(r.improved);
+                update({ review: r.review });
+              })}>🧪 Chấm điểm & đề xuất cải tiến</button>
+              <button disabled={!!t.busy} title="Chấm điểm → áp dụng bản cải tiến → chấm lại, tối đa 3 vòng hoặc khi đạt 8.5/10" onClick={() => t.run('Đang tự cải tiến kịch bản…', async () => {
+                let cur = p;
+                for (let round = 1; round <= 3; round++) {
+                  const r = await reviewScript(settings, ch, cur, style);
+                  update({ review: r.review });
+                  if (r.review.score >= 8.5 || !r.improved.trim()) break;
+                  cur = { ...cur, script: r.improved };
+                  update({ script: r.improved });
+                }
+                setImproved('');
+              })}>♻️ Tự cải tiến tới khi đạt ≥ 8.5</button>
+            </div>
+            {p.review && (
+              <div className="review-box">
+                <div className="score" data-good={p.review.score >= 8}>{p.review.score.toFixed(1)}<small>/10</small></div>
+                <div className="grow">
+                  <b>{p.review.verdict}</b>
+                  <div className="criteria">
+                    {p.review.criteria.map((c) => (
+                      <div key={c.name} title={c.note}>
+                        <span>{c.name}</span>
+                        <div className="bar"><div style={{ width: `${c.score * 10}%` }} /></div>
+                        <span className="mono">{c.score}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {p.review.issues.length > 0 && <ul>{p.review.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+                  {improved && (
+                    <div className="row gap">
+                      <button className="primary small" onClick={() => { update({ script: improved }); setImproved(''); }}>✅ Áp dụng bản cải tiến</button>
+                      <button className="ghost small" onClick={() => setImproved('')}>Bỏ qua</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
           <p><button onClick={() => setTab('storyboard')}>Tiếp: tạo storyboard →</button></p>
         </>
@@ -225,7 +288,7 @@ function ScriptTab({ p, ch, update, setTab }: TabProps) {
   );
 }
 
-function StoryboardTab({ p, ch, update, setTab }: TabProps) {
+function StoryboardTab({ p, ch, style, update, setTab }: TabProps) {
   const { settings } = useStore();
   const t = useTask();
   const assets = useSceneAssets(p.scenes);
@@ -245,7 +308,7 @@ function StoryboardTab({ p, ch, update, setTab }: TabProps) {
       for (const s of p.scenes) {
         if (kind === 'voice' && s.audioId) continue;
         if (kind === 'image' && s.imageId) continue;
-        if (kind === 'voice') setScene(s.id, { audioId: await makeSceneVoice(settings, s) });
+        if (kind === 'voice') setScene(s.id, { audioId: await makeSceneVoice(settings, s, p.look) });
         else setScene(s.id, { imageId: await makeSceneImage(settings, s, p.aspect) });
       }
     });
@@ -257,7 +320,7 @@ function StoryboardTab({ p, ch, update, setTab }: TabProps) {
           <button className="primary" disabled={!!t.busy || !p.script.trim()} onClick={() => {
             if (p.scenes.length && !confirm('Tạo lại storyboard sẽ thay toàn bộ cảnh hiện tại. Tiếp tục?')) return;
             t.run('Gemini đang chia cảnh và dàn dựng…', async () => {
-              const scenes = await runStoryboard(settings, ch, p);
+              const scenes = await runStoryboard(settings, ch, p, style);
               update((pp) => ({ scenes, status: atLeast(pp.status, 'storyboard') }));
             });
           }}>🎞 {p.scenes.length ? 'Tạo lại storyboard từ kịch bản' : 'Tạo storyboard từ kịch bản'}</button>
@@ -276,7 +339,7 @@ function StoryboardTab({ p, ch, update, setTab }: TabProps) {
           set={(patch) => setScene(s.id, patch)}
           onMove={(d) => move(i, d)}
           onDelete={() => update((pp) => ({ scenes: pp.scenes.filter((x) => x.id !== s.id) }))}
-          onVoice={() => t.run(`Tạo giọng cảnh ${i + 1}…`, async () => setScene(s.id, { audioId: await makeSceneVoice(settings, s) }))}
+          onVoice={() => t.run(`Tạo giọng cảnh ${i + 1}…`, async () => setScene(s.id, { audioId: await makeSceneVoice(settings, s, p.look) }))}
           onImage={() => t.run(`Tạo ảnh nền cảnh ${i + 1}…`, async () => setScene(s.id, { imageId: await makeSceneImage(settings, s, p.aspect) }))}
         />
       ))}
@@ -309,7 +372,7 @@ function SceneEditor({ s, i, p, assets, busy, set, onMove, onDelete, onVoice, on
   return (
     <div className="card scene">
       <div className="scene-left">
-        <SceneThumb scene={s} index={i} aspect={p.aspect} assets={assets} />
+        <SceneThumb scene={s} index={i} aspect={p.aspect} assets={assets} look={p.look} />
         <div className="row gap wrap">
           <button className="small" disabled={busy} onClick={onVoice}>🔈 {s.audioId ? 'Tạo lại giọng' : 'Tạo giọng'}</button>
           <button className="small" disabled={busy} onClick={onImage}>🖼 {s.imageId ? 'Ảnh khác' : 'Ảnh nền AI'}</button>
@@ -374,7 +437,7 @@ function SceneEditor({ s, i, p, assets, busy, set, onMove, onDelete, onVoice, on
   );
 }
 
-function PublishTab({ p, ch, update }: TabProps) {
+function PublishTab({ p, ch, style, update }: TabProps) {
   const { settings } = useStore();
   const t = useTask();
   const thumb = useMediaUrl(p.meta?.thumbnailImageId);
@@ -383,7 +446,7 @@ function PublishTab({ p, ch, update }: TabProps) {
     <div className="card">
       <div className="row gap wrap">
         <button className="primary" disabled={!!t.busy || !p.script} onClick={() => t.run('Đang tạo tiêu đề, mô tả, thẻ…', async () => {
-          const meta = await runMeta(settings, ch, p);
+          const meta = await runMeta(settings, ch, p, style);
           update({ meta: { ...meta, thumbnailImageId: p.meta?.thumbnailImageId } });
         })}>🚀 {m ? 'Tạo lại gói đăng tải' : 'Tạo gói đăng tải'}</button>
         {m && <button disabled={!!t.busy} onClick={() => t.run('Đang vẽ thumbnail…', async () => {
@@ -417,6 +480,60 @@ function PublishTab({ p, ch, update }: TabProps) {
           <pre className="box">{m.pinnedComment}</pre>
         </div>
       )}
+    </div>
+  );
+}
+
+function LookEditor({ p, update }: { p: Project; update: TabProps['update'] }) {
+  const look: Look = { ...DEFAULT_LOOK, ...p.look };
+  const set = (patch: Partial<Look>) => update((pp) => ({ look: { ...DEFAULT_LOOK, ...pp.look, ...patch } }));
+  const voiceChanged = !!p.scenes.some((s) => s.audioId);
+  return (
+    <div className="card">
+      <h3>🎨 Giao diện video</h3>
+      <div className="grid4">
+        <Field label="Kiểu phụ đề">
+          <Sel value={look.captionStyle} list={CAPTION_STYLES} labels={CAPTION_LABEL} onChange={(v: CaptionStyle) => set({ captionStyle: v })} />
+        </Field>
+        <Field label="Màu chữ · màu nhấn · tiêu đề">
+          <div className="row gap">
+            <input type="color" value={look.captionColor} onChange={(e) => set({ captionColor: e.target.value })} />
+            <input type="color" value={look.highlightColor} onChange={(e) => set({ highlightColor: e.target.value })} />
+            <input type="color" value={look.titleColor} onChange={(e) => set({ titleColor: e.target.value })} />
+          </div>
+        </Field>
+        <Field label={`Cỡ phụ đề (${Math.round(look.captionScale * 100)}%)`}>
+          <input type="range" min={0.7} max={1.6} step={0.05} value={look.captionScale} onChange={(e) => set({ captionScale: Number(e.target.value) })} />
+        </Field>
+        <Field label="Giọng đọc của video" hint={voiceChanged ? 'Đổi giọng: tạo lại giọng ở bước Storyboard.' : undefined}>
+          <select value={look.voice || ''} onChange={(e) => set({ voice: e.target.value || undefined })}>
+            <option value="">Theo Cài đặt</option>
+            {VOICES.map((v) => <option key={v} value={v}>{v} — {VOICE_DESC[v]}</option>)}
+          </select>
+        </Field>
+      </div>
+      <div className="row wrap gap">
+        <label className="button">
+          🎵 {look.musicName ? 'Đổi nhạc nền' : 'Thêm nhạc nền'}
+          <input type="file" accept="audio/*" hidden onChange={async (e) => {
+            const f = e.target.files?.[0];
+            if (!f) return;
+            const id = 'music_' + uid();
+            await mediaPut(id, f);
+            set({ musicId: id, musicName: f.name });
+          }} />
+        </label>
+        {look.musicName && (
+          <>
+            <span className="muted">{look.musicName}</span>
+            <span>Âm lượng</span>
+            <input style={{ width: 160 }} type="range" min={0} max={1} step={0.05} value={look.musicVolume} onChange={(e) => set({ musicVolume: Number(e.target.value) })} />
+            <span className="mono">{Math.round(look.musicVolume * 100)}%</span>
+            <button className="ghost small" onClick={() => set({ musicId: undefined, musicName: undefined })}>Bỏ nhạc</button>
+          </>
+        )}
+      </div>
+      <p className="muted">Nhạc nền tự lặp, tự hạ âm khi có giọng đọc và nhỏ dần ở cuối. Hãy dùng nhạc bạn có quyền sử dụng (VD: YouTube Audio Library).</p>
     </div>
   );
 }

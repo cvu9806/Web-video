@@ -93,15 +93,20 @@ export function parseJSON<T>(raw: string): T {
   }
 }
 
+export type InputPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } }
+  | { fileData: { fileUri: string; mimeType?: string } };
+
 export async function generateJSON<T>(
   apiKey: string,
   model: string,
-  prompt: string,
+  prompt: string | InputPart[],
   schema: unknown,
   opts: { system?: string; temperature?: number } = {},
 ): Promise<T> {
   const body: any = {
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    contents: [{ role: 'user', parts: typeof prompt === 'string' ? [{ text: prompt }] : prompt }],
     generationConfig: {
       temperature: opts.temperature ?? 0.7,
       responseMimeType: 'application/json',
@@ -200,4 +205,37 @@ export async function listModels(apiKey: string): Promise<ModelInfo[]> {
     label: m.displayName || m.name,
     methods: m.supportedGenerationMethods || [],
   }));
+}
+
+/** Tải file lên Gemini Files API (multipart) và chờ tới khi sẵn sàng. */
+export async function uploadFile(
+  apiKey: string, blob: Blob, name: string, onStatus?: (s: string) => void,
+): Promise<{ uri: string; mimeType: string }> {
+  const boundary = 'wvs' + Math.random().toString(36).slice(2);
+  const meta = JSON.stringify({ file: { display_name: name.slice(0, 100) } });
+  const type = blob.type || 'video/mp4';
+  const body = new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`,
+    blob,
+    `\r\n--${boundary}--\r\n`,
+  ]);
+  onStatus?.(`Đang tải ${(blob.size / 1048576).toFixed(1)} MB lên Gemini…`);
+  const res = await fetch('https://generativelanguage.googleapis.com/upload/v1beta/files?uploadType=multipart', {
+    method: 'POST',
+    headers: { 'x-goog-api-key': apiKey, 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body,
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.file) throw new GeminiError(json?.error?.message || `Tải file lỗi ${res.status}`, res.status);
+  let file = json.file;
+  const started = Date.now();
+  while (file.state === 'PROCESSING') {
+    if (Date.now() - started > 10 * 60_000) throw new GeminiError('Gemini xử lý video quá lâu.');
+    onStatus?.('Gemini đang xử lý video…');
+    await new Promise((r) => setTimeout(r, 4000));
+    const r = await fetch(`${BASE}/${file.name}`, { headers: { 'x-goog-api-key': apiKey } });
+    file = await r.json();
+  }
+  if (file.state === 'FAILED') throw new GeminiError('Gemini không xử lý được video này.');
+  return { uri: file.uri, mimeType: file.mimeType || type };
 }

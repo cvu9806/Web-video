@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { Field, Modal } from '../components/ui';
 import { useStore } from '../lib/store';
-import { PLATFORM_LABEL, STATUS_LABEL, uid, type Channel, type Platform, type Project } from '../lib/types';
+import { lookFromStyle } from '../lib/ai';
+import { PLATFORM_LABEL, STATUS_LABEL, uid, type Channel, type Platform, type Project, type StyleProfile } from '../lib/types';
+import { StyleSelect } from './StylesPage';
 
 export const go = (path: string) => (location.hash = '#' + path);
 
-export function newProject(channelId: string, ch?: Channel): Project {
-  return {
+export function newProject(channelId: string, ch?: Channel, style?: StyleProfile): Project {
+  const p: Project = {
     id: uid(),
     channelId,
     title: 'Video mới',
@@ -22,6 +24,13 @@ export function newProject(channelId: string, ch?: Channel): Project {
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
+  if (style) {
+    p.styleId = style.id;
+    p.aspect = style.aspect;
+    p.targetSeconds = Math.min(900, Math.max(15, Math.round(style.durationSec)));
+    p.look = lookFromStyle(style);
+  }
+  return p;
 }
 
 const empty = (): Channel => ({
@@ -51,6 +60,9 @@ export function ChannelForm({ initial, onClose }: { initial?: Channel; onClose: 
         <Field label="Tần suất đăng"><input value={c.frequency} onChange={set('frequency')} placeholder="VD: 3 video/tuần" /></Field>
         <Field label="Link kênh"><input value={c.url} onChange={set('url')} placeholder="https://" /></Field>
       </div>
+      <Field label="Phong cách mặc định (video mới sẽ theo phong cách này)" hint="Tạo phong cách bằng cách bóc tách video mẫu ở mục Phong cách mẫu.">
+        <StyleSelect value={c.styleId} onChange={(styleId) => setC({ ...c, styleId })} />
+      </Field>
       <Field label="Ghi chú (đối thủ, giọng văn, điều cần tránh…)"><textarea rows={3} value={c.notes} onChange={set('notes')} /></Field>
       <div className="row end gap">
         <button className="ghost" onClick={onClose}>Huỷ</button>
@@ -95,11 +107,12 @@ export function ChannelsPage() {
 }
 
 export function ChannelPage({ id }: { id: string }) {
-  const { channels, projects, addProject, deleteChannel } = useStore();
+  const { channels, projects, addProject, deleteChannel, styles } = useStore();
   const [edit, setEdit] = useState(false);
   const c = channels.find((x) => x.id === id);
   if (!c) return <div className="empty">Không tìm thấy kênh.</div>;
   const ps = projects.filter((p) => p.channelId === id);
+  const style = styles.find((x) => x.id === c.styleId);
   return (
     <div>
       <div className="page-head">
@@ -110,7 +123,7 @@ export function ChannelPage({ id }: { id: string }) {
         <div className="row gap">
           <button className="ghost" onClick={() => setEdit(true)}>✏️ Sửa</button>
           <button className="ghost danger" onClick={() => { if (confirm(`Xoá kênh "${c.name}" và toàn bộ ${ps.length} video?`)) { deleteChannel(id); go('/channels'); } }}>🗑 Xoá</button>
-          <button className="primary" onClick={() => { const p = newProject(id, c); addProject(p); go('/project/' + p.id); }}>＋ Video mới</button>
+          <button className="primary" onClick={() => { const p = newProject(id, c, style); addProject(p); go('/project/' + p.id); }}>＋ Video mới</button>
         </div>
       </div>
       <div className="card info-grid">
@@ -119,6 +132,7 @@ export function ChannelPage({ id }: { id: string }) {
         <div><b>Ngôn ngữ</b><span>{c.language}</span></div>
         <div><b>Phong cách</b><span>{c.style || '—'}</span></div>
         <div><b>Tần suất</b><span>{c.frequency || '—'}</span></div>
+        <div><b>Phong cách mặc định</b><span>{style ? <a href={`#/style/${style.id}`}>{style.name}</a> : '—'}</span></div>
         <div><b>Link</b><span>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.url}</a> : '—'}</span></div>
       </div>
       <h2>Video ({ps.length})</h2>
